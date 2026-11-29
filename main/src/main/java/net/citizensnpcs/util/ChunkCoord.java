@@ -63,7 +63,11 @@ public class ChunkCoord {
             return;
         Chunk chunk = getChunk();
         if (chunk != null) {
-            CitizensAPI.getScheduler().runTask(() -> chunk.setForceLoaded(b));
+            if (!CitizensAPI.hasImplementation() || !CitizensAPI.getPlugin().isEnabled()) {
+                chunk.setForceLoaded(b);
+            } else {
+                CitizensAPI.getScheduler().runTask(() -> chunk.setForceLoaded(b));
+            }
         }
     }
 
