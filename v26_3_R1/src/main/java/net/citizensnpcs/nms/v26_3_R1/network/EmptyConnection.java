@@ -21,6 +21,11 @@ public class EmptyConnection extends Connection {
     }
 
     @Override
+    public void tick() {
+        // Player NPC connections have no network packets or event loop to tick.
+    }
+
+    @Override
     public void flushChannel() {
     }
 

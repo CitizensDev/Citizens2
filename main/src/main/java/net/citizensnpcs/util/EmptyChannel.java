@@ -19,7 +19,6 @@ public class EmptyChannel extends AbstractChannel {
 
     @Override
     public ChannelConfig config() {
-        config.setAutoRead(true);
         return config;
     }
 
