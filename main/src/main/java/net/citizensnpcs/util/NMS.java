@@ -782,7 +782,7 @@ public class NMS {
                 break;
             case 26:
             case 27:
-                rev = "v26_" + version[1] + "_R1";
+                rev = "v" + version[0] + "_" + version[1] + "_R1";
                 break;
         }
         Class<?> entity = null;
