@@ -28,15 +28,50 @@ public class ExperienceAction extends NPCShopAction {
 
     @Override
     public String describe() {
-        return exp == 1 ? exp + " level" : exp + " levels";
+        return describe(1.0);
+    }
+
+    @Override
+    public String describe(double multiplier) {
+        int scaled = getScaledExp(multiplier);
+        return scaled == 1 ? scaled + " level" : scaled + " levels";
     }
 
     @Override
     public int getMaxRepeats(Entity entity, InventoryMultiplexer inventory) {
+        return getMaxRepeats(entity, inventory, 1.0);
+    }
+
+    @Override
+    public int getMaxRepeats(Entity entity, InventoryMultiplexer inventory, double multiplier) {
         if (!(entity instanceof Player))
             return 0;
 
-        return ((Player) entity).getLevel() / exp;
+        int scaled = getScaledExp(multiplier);
+        if (scaled <= 0)
+            return -1;
+
+        return ((Player) entity).getLevel() / scaled;
+    }
+
+    /**
+     * Computes the scaled experience level cost for a single trade under the given multiplier.
+     *
+     * @param multiplier
+     *            the trade cost multiplier
+     * @return the scaled level cost, clamped to {@link Integer#MAX_VALUE}
+     */
+    public int getScaledExp(double multiplier) {
+        if (exp <= 0 || multiplier == 0)
+            return 0;
+        if (!Double.isFinite(multiplier) || multiplier < 0)
+            return exp;
+        if (multiplier == 1.0)
+            return exp;
+        double scaled = exp * multiplier;
+        if (!Double.isFinite(scaled) || scaled >= Integer.MAX_VALUE)
+            return Integer.MAX_VALUE;
+        return Math.max(1, (int) Math.round(scaled));
     }
 
     @Override
@@ -55,11 +90,24 @@ public class ExperienceAction extends NPCShopAction {
 
     @Override
     public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory, int repeats) {
+        return take(storage, entity, inventory, repeats, 1.0);
+    }
+
+    @Override
+    public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory, int repeats,
+            double multiplier) {
         if (!(entity instanceof Player))
             return Transaction.fail();
 
+        int scaled = getScaledExp(multiplier);
+        if (scaled <= 0)
+            return Transaction.success();
+        long total = (long) scaled * repeats;
+        if (total > Integer.MAX_VALUE)
+            return Transaction.fail();
+
         Player player = (Player) entity;
-        int amount = exp * repeats;
+        int amount = (int) total;
         return Transaction.create(() -> (player.getLevel() >= amount), () -> {
             player.setLevel(player.getLevel() - amount);
         }, () -> {
