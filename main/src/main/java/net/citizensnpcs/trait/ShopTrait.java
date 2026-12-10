@@ -1,11 +1,14 @@
 package net.citizensnpcs.trait;
 
 import java.lang.invoke.MethodHandle;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,6 +55,7 @@ import net.citizensnpcs.api.command.CommandMessages;
 import net.citizensnpcs.api.event.NPCRightClickEvent;
 import net.citizensnpcs.api.expr.CompiledExpression;
 import net.citizensnpcs.api.expr.ExpressionEngine.ExpressionCompileException;
+import net.citizensnpcs.api.expr.ExpressionRegistry;
 import net.citizensnpcs.api.expr.ExpressionScope;
 import net.citizensnpcs.api.gui.CitizensInventoryClickEvent;
 import net.citizensnpcs.api.gui.ClickHandler;
@@ -150,6 +154,10 @@ public class ShopTrait extends Trait {
     }
 
     public static class NPCShop {
+        @Persist
+        private double multiplier = 1.0;
+        @Persist
+        private String multiplierExpression;
         @Persist(value = "")
         private String name;
         @Persist(reify = true)
@@ -206,6 +214,39 @@ public class ShopTrait extends Trait {
             InventoryMenu.createSelfRegistered(new NPCShopSettings(trait, this)).present(sender);
         }
 
+        /**
+         * Resolves the effective trade cost multiplier for the given player, combining the shop's base multiplier and
+         * optional dynamic expression.
+         *
+         * @param player
+         *            the player viewing or purchasing from the shop, or {@code null}
+         * @return the effective non-negative multiplier
+         */
+        public double getEffectiveMultiplier(Player player) {
+            double base = getMultiplier();
+            if (multiplierExpression == null || multiplierExpression.isEmpty() || player == null)
+                return base;
+            return sanitizeMultiplier(base * evaluateMultiplierExpression(multiplierExpression, player));
+        }
+
+        /**
+         * Returns the shop's base trade cost multiplier (defaults to {@code 1.0}).
+         *
+         * @return the non-negative trade cost multiplier
+         */
+        public double getMultiplier() {
+            return sanitizeMultiplier(multiplier);
+        }
+
+        /**
+         * Returns the optional placeholder or expression string used to dynamically scale trade costs for this shop.
+         *
+         * @return the multiplier expression, or {@code null} if unset
+         */
+        public String getMultiplierExpression() {
+            return multiplierExpression;
+        }
+
         public String getName() {
             return name == null ? "" : name;
         }
@@ -253,6 +294,31 @@ public class ShopTrait extends Trait {
                     pages.get(i).index--;
                 }
             }
+        }
+
+        /**
+         * Sets the shop's base trade cost multiplier.
+         *
+         * @param multiplier
+         *            a finite non-negative multiplier (e.g. {@code 0.8} for 20% off, {@code 1.5} for +50%)
+         * @throws IllegalArgumentException
+         *             if {@code multiplier} is negative, {@code NaN}, or infinite
+         */
+        public void setMultiplier(double multiplier) {
+            if (!Double.isFinite(multiplier) || multiplier < 0)
+                throw new IllegalArgumentException("Multiplier must be a finite non-negative number");
+            this.multiplier = multiplier;
+        }
+
+        /**
+         * Sets an optional placeholder or expression evaluated per player to dynamically scale trade costs. Pass
+         * {@code null} or a blank string to clear.
+         *
+         * @param expression
+         *            the expression or placeholder string, or {@code null} to clear
+         */
+        public void setMultiplierExpression(String expression) {
+            this.multiplierExpression = expression == null || expression.trim().isEmpty() ? null : expression.trim();
         }
 
         public void setPermission(String permission) {
@@ -408,6 +474,10 @@ public class ShopTrait extends Trait {
         @Persist
         private boolean maxRepeatsOnShiftClick;
         @Persist
+        private Double multiplier;
+        @Persist
+        private String multiplierExpression;
+        @Persist
         private int npurchases;
         @Persist(keyType = UUID.class)
         private final Map<UUID, Integer> purchases = new HashMap<>();
@@ -506,6 +576,20 @@ public class ShopTrait extends Trait {
         }
 
         public ItemStack getDisplayItem(Player player) {
+            return getDisplayItem(null, player);
+        }
+
+        /**
+         * Builds the display {@link ItemStack} for this shop item with placeholders and scaled cost descriptions
+         * evaluated in the context of the given shop and player.
+         *
+         * @param shop
+         *            the owning shop used for inherited multipliers, or {@code null}
+         * @param player
+         *            the viewing player, or {@code null}
+         * @return the rendered display item, or {@code null} if hidden or unset
+         */
+        public ItemStack getDisplayItem(NPCShop shop, Player player) {
             if (display == null)
                 return null;
             if (isVisibleExpression != null) {
@@ -518,18 +602,19 @@ public class ShopTrait extends Trait {
                     e.printStackTrace();
                 }
             }
+            double effectiveMultiplier = getEffectiveMultiplier(shop, player);
             ItemStack stack = display.clone();
             ItemMeta meta = stack.getItemMeta();
             if (meta.hasDisplayName()) {
                 String name = meta.getDisplayName();
-                String replaced = placeholders(name, player);
+                String replaced = placeholders(name, player, effectiveMultiplier);
                 if (!replaced.equals(name)) {
                     meta.setDisplayName(replaced);
                 }
             }
             if (Setting.SHOP_USE_DEFAULT_DESCRIPTION.asBoolean() && !meta.hasLore()) {
                 List<String> lore = new ArrayList<>();
-                cost.forEach(c -> lore.add(c.describe()));
+                cost.forEach(c -> lore.add(c.describe(effectiveMultiplier)));
                 result.forEach(r -> {
                     if (!(r instanceof CommandAction)) {
                         lore.add(r.describe());
@@ -543,13 +628,52 @@ public class ShopTrait extends Trait {
             }
             if (meta.hasLore()) {
                 List<String> lore = meta.getLore();
-                List<String> replaced = Lists.transform(lore, line -> placeholders(line, player));
+                List<String> replaced = Lists.transform(lore, line -> placeholders(line, player, effectiveMultiplier));
                 if (!replaced.equals(lore)) {
                     meta.setLore(replaced);
                 }
             }
             stack.setItemMeta(meta);
             return stack;
+        }
+
+        /**
+         * Resolves the effective trade cost multiplier for this item, using item-level overrides when present and
+         * falling back to the owning shop's multiplier and expression.
+         *
+         * @param shop
+         *            the owning shop, or {@code null}
+         * @param player
+         *            the player viewing or purchasing the item, or {@code null}
+         * @return the effective non-negative multiplier
+         */
+        public double getEffectiveMultiplier(NPCShop shop, Player player) {
+            double base = multiplier != null ? sanitizeMultiplier(multiplier)
+                    : (shop != null ? shop.getMultiplier() : 1.0);
+            String expr = multiplierExpression != null && !multiplierExpression.isEmpty() ? multiplierExpression
+                    : (shop != null ? shop.getMultiplierExpression() : null);
+            if (expr == null || expr.isEmpty() || player == null)
+                return base;
+            return sanitizeMultiplier(base * evaluateMultiplierExpression(expr, player));
+        }
+
+        /**
+         * Returns this item's trade cost multiplier override, or {@code null} if it inherits from the owning shop.
+         *
+         * @return the multiplier override, or {@code null}
+         */
+        public Double getMultiplier() {
+            return multiplier;
+        }
+
+        /**
+         * Returns this item's dynamic multiplier expression override, or {@code null} if it inherits from the owning
+         * shop.
+         *
+         * @return the multiplier expression override, or {@code null}
+         */
+        public String getMultiplierExpression() {
+            return multiplierExpression;
         }
 
         public List<NPCShopAction> getResult() {
@@ -573,20 +697,21 @@ public class ShopTrait extends Trait {
             if (globalTimesPurchasable > 0 && npurchases >= globalTimesPurchasable)
                 return;
 
+            double effectiveMultiplier = getEffectiveMultiplier(shop, player);
             if (timesPurchasable > 0 && purchases.getOrDefault(player.getUniqueId(), 0) >= timesPurchasable) {
                 if (alreadyPurchasedMessage != null) {
-                    Messaging.sendColorless(player, placeholders(alreadyPurchasedMessage, player));
+                    Messaging.sendColorless(player, placeholders(alreadyPurchasedMessage, player, effectiveMultiplier));
                 }
                 return;
             }
             if (clickToConfirmMessage != null && !secondClick) {
-                Messaging.sendColorless(player, placeholders(clickToConfirmMessage, player));
+                Messaging.sendColorless(player, placeholders(clickToConfirmMessage, player, effectiveMultiplier));
                 return;
             }
             int max = Integer.MAX_VALUE;
             if (maxRepeatsOnShiftClick && shiftClick) {
                 for (NPCShopAction action : cost) {
-                    int r = action.getMaxRepeats(player, inventory);
+                    int r = action.getMaxRepeats(player, inventory, effectiveMultiplier);
                     if (r != -1) {
                         max = Math.min(max, r);
                     }
@@ -595,10 +720,11 @@ public class ShopTrait extends Trait {
                     return;
             }
             int repeats = max == Integer.MAX_VALUE ? 1 : max;
-            List<Transaction> take = apply(cost, action -> action.take(storage, player, inventory, repeats));
+            List<Transaction> take = apply(cost,
+                    action -> action.take(storage, player, inventory, repeats, effectiveMultiplier));
             if (take == null) {
                 if (costMessage != null) {
-                    Messaging.sendColorless(player, placeholders(costMessage, player));
+                    Messaging.sendColorless(player, placeholders(costMessage, player, effectiveMultiplier));
                 }
                 return;
             }
@@ -607,7 +733,7 @@ public class ShopTrait extends Trait {
                 return;
             }
             if (resultMessage != null) {
-                Messaging.sendColorless(player, placeholders(resultMessage, player));
+                Messaging.sendColorless(player, placeholders(resultMessage, player, effectiveMultiplier));
             }
             if (timesPurchasable > 0) {
                 purchases.put(player.getUniqueId(), purchases.getOrDefault(player.getUniqueId(), 0) + 1);
@@ -620,22 +746,31 @@ public class ShopTrait extends Trait {
             }
         }
 
-        private String placeholders(String string, Player player) {
+        private String placeholders(String string, Player player, double effectiveMultiplier) {
             string = Placeholders.replace(string, player);
             StringBuffer sb = new StringBuffer();
             Matcher matcher = PLACEHOLDER_REGEX.matcher(string);
             while (matcher.find()) {
                 if (matcher.group(1).equalsIgnoreCase("times_purchasable")) {
                     matcher.appendReplacement(sb, Integer.toString(timesPurchasable));
-                } else {
-                    if ((matcher.group(1).equalsIgnoreCase("cost") ? cost : result).isEmpty()) {
+                } else if (matcher.group(1).equalsIgnoreCase("multiplier")) {
+                    matcher.appendReplacement(sb, formatMultiplier(effectiveMultiplier));
+                } else if (matcher.group(1).equalsIgnoreCase("cost")) {
+                    if (cost.isEmpty()) {
                         matcher.appendReplacement(sb, "");
                     } else {
                         matcher.appendReplacement(sb,
                                 Joiner.on(", ")
-                                        .join(Iterables.transform(
-                                                matcher.group(1).equalsIgnoreCase("cost") ? cost : result,
-                                                NPCShopAction::describe))
+                                        .join(Iterables.transform(cost, action -> action.describe(effectiveMultiplier)))
+                                        .replace("$", "\\$").replace("{", "\\{"));
+                    }
+                } else {
+                    if (result.isEmpty()) {
+                        matcher.appendReplacement(sb, "");
+                    } else {
+                        matcher.appendReplacement(sb,
+                                Joiner.on(", ")
+                                        .join(Iterables.transform(result, NPCShopAction::describe))
                                         .replace("$", "\\$").replace("{", "\\{"));
                     }
                 }
@@ -650,6 +785,31 @@ public class ShopTrait extends Trait {
 
         public void resetPurchaseHistory(UUID playerUUID) {
             purchases.remove(playerUUID);
+        }
+
+        /**
+         * Sets this item's trade cost multiplier override, or {@code null} to inherit from the owning shop.
+         *
+         * @param multiplier
+         *            a finite non-negative multiplier, or {@code null} to inherit
+         * @throws IllegalArgumentException
+         *             if {@code multiplier} is non-null and negative, {@code NaN}, or infinite
+         */
+        public void setMultiplier(Double multiplier) {
+            if (multiplier != null && (!Double.isFinite(multiplier) || multiplier < 0))
+                throw new IllegalArgumentException("Multiplier must be a finite non-negative number");
+            this.multiplier = multiplier;
+        }
+
+        /**
+         * Sets this item's dynamic multiplier expression override, or {@code null}/blank to inherit from the owning
+         * shop.
+         *
+         * @param expression
+         *            the expression or placeholder string, or {@code null} to inherit
+         */
+        public void setMultiplierExpression(String expression) {
+            this.multiplierExpression = expression == null || expression.trim().isEmpty() ? null : expression.trim();
         }
 
         public void setDisplayItem(ItemStack itemstack) {
@@ -676,7 +836,7 @@ public class ShopTrait extends Trait {
             }
         }
 
-        private static final Pattern PLACEHOLDER_REGEX = Pattern.compile("<(cost|result|times_purchasable)>",
+        private static final Pattern PLACEHOLDER_REGEX = Pattern.compile("<(cost|result|times_purchasable|multiplier)>",
                 Pattern.CASE_INSENSITIVE);
     }
 
@@ -802,6 +962,65 @@ public class ShopTrait extends Trait {
                         ctx.getSlot(9 * 4 + 2).setDescription(modified.isClickableExpression);
                     }));
 
+            ctx.getSlot(9 * 3 + 7).setItemStack(new ItemStack(Material.GOLD_NUGGET), "Set trade multiplier override",
+                    formatItemMultiplierDescription(modified.multiplier));
+            ctx.getSlot(9 * 3 + 7).setClickHandler(e -> {
+                if (!e.getWhoClicked().hasPermission("citizens.admin")
+                        && !e.getWhoClicked().hasPermission("citizens.npc.shop.editor.set-multiplier")) {
+                    e.setCancelled(true);
+                    Messaging.sendTr(e.getWhoClicked(), CommandMessages.NO_PERMISSION);
+                    return;
+                }
+                if (e.isRightClick()) {
+                    e.setCancelled(true);
+                    modified.setMultiplier(null);
+                    ctx.getSlot(9 * 3 + 7).setDescription(formatItemMultiplierDescription(null));
+                    return;
+                }
+                ctx.getMenu().transition(InputMenus.filteredStringSetter("Trade multiplier (blank to inherit)",
+                        () -> modified.multiplier == null ? "" : formatMultiplier(modified.multiplier), s -> {
+                            String trimmed = s == null ? "" : Messaging.stripColor(s).trim();
+                            if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("reset")
+                                    || trimmed.equalsIgnoreCase("inherit")) {
+                                modified.setMultiplier(null);
+                                return true;
+                            }
+                            Double value = Doubles.tryParse(trimmed);
+                            if (value == null || !Double.isFinite(value) || value < 0)
+                                return false;
+                            modified.setMultiplier(value);
+                            return true;
+                        }));
+            });
+
+            ctx.getSlot(9 * 3 + 8).setItemStack(
+                    new ItemStack(Util.getFallbackMaterial("COMPARATOR", "REDSTONE_COMPARATOR")),
+                    "Set multiplier expression override",
+                    formatItemExpressionDescription(modified.multiplierExpression));
+            ctx.getSlot(9 * 3 + 8).setClickHandler(e -> {
+                if (!e.getWhoClicked().hasPermission("citizens.admin")
+                        && !e.getWhoClicked().hasPermission("citizens.npc.shop.editor.set-multiplier")) {
+                    e.setCancelled(true);
+                    Messaging.sendTr(e.getWhoClicked(), CommandMessages.NO_PERMISSION);
+                    return;
+                }
+                if (e.isRightClick()) {
+                    e.setCancelled(true);
+                    modified.setMultiplierExpression(null);
+                    ctx.getSlot(9 * 3 + 8).setDescription(formatItemExpressionDescription(null));
+                    return;
+                }
+                InputMenus.runChatStringSetter(ctx.getMenu(), e,
+                        "Enter the multiplier expression or placeholder, currently:<br>[["
+                                + (modified.multiplierExpression == null ? "Inherit from shop"
+                                        : modified.multiplierExpression),
+                        s -> {
+                            modified.setMultiplierExpression(s);
+                            ctx.getSlot(9 * 3 + 8)
+                                    .setDescription(formatItemExpressionDescription(modified.multiplierExpression));
+                        });
+            });
+
             int pos = 0;
 
             for (GUI template : NPCShopAction.getGUIs()) {
@@ -838,6 +1057,16 @@ public class ShopTrait extends Trait {
 
                 pos++;
             }
+        }
+
+        private String formatItemExpressionDescription(String expr) {
+            return "Currently: " + (expr == null ? "Inherit from shop" : expr)
+                    + "\nLeft click to set, right click to inherit";
+        }
+
+        private String formatItemMultiplierDescription(Double mult) {
+            return "Currently: " + (mult == null ? "Inherit from shop" : formatMultiplier(mult) + "x")
+                    + "\nLeft click to set, right click to inherit";
         }
 
         @MenuSlot(slot = { 5, 3 }, material = Material.REDSTONE_BLOCK, amount = 1, title = "<7>Cancel")
@@ -1051,6 +1280,12 @@ public class ShopTrait extends Trait {
                 ctx.getSlot(1 * 9 + 3).setDescription(
                         "<f>Shop balance: " + storage.getBalance() + "<br>Click to deposit<br>Shift click to withdraw");
             }
+            ctx.getSlot(1 * 9 + 5).setDescription("<f>Set trade multiplier<br>Currently: "
+                    + formatMultiplier(shop.getMultiplier()) + "x<br>Left click to edit<br>Right click to reset");
+            ctx.getSlot(1 * 9 + 7)
+                    .setDescription("<f>Set multiplier expression<br>Currently: "
+                            + (shop.getMultiplierExpression() == null ? "Unset" : shop.getMultiplierExpression())
+                            + "<br>Left click to edit<br>Right click to clear");
         }
 
         @MenuSlot(slot = { 1, 3 })
@@ -1131,6 +1366,59 @@ public class ShopTrait extends Trait {
                     Choice.of(ShopType.CHEST_1X9, Material.CHEST, "1x9 chest",
                             shop.getShopType() == ShopType.CHEST_1X9),
                     Choice.of(ShopType.TRADER, Material.EMERALD, "Trader", shop.getShopType() == ShopType.TRADER)));
+        }
+
+        @MenuSlot(slot = { 1, 5 }, material = Material.GOLD_NUGGET, amount = 1)
+        public void onSetMultiplier(InventoryMenuSlot slot, CitizensInventoryClickEvent event) {
+            if (!event.getWhoClicked().hasPermission("citizens.admin")
+                    && !event.getWhoClicked().hasPermission("citizens.npc.shop.editor.set-multiplier")) {
+                event.setCancelled(true);
+                Messaging.sendTr(event.getWhoClicked(), CommandMessages.NO_PERMISSION);
+                return;
+            }
+            if (event.isRightClick()) {
+                event.setCancelled(true);
+                shop.setMultiplier(1.0);
+                ctx.getSlot(1 * 9 + 5).setDescription("<f>Set trade multiplier<br>Currently: "
+                        + formatMultiplier(shop.getMultiplier()) + "x<br>Left click to edit<br>Right click to reset");
+                return;
+            }
+            ctx.getMenu().transition(InputMenus.filteredStringSetter("Trade multiplier",
+                    () -> formatMultiplier(shop.getMultiplier()), s -> {
+                        if (s == null)
+                            return false;
+                        Double value = Doubles.tryParse(Messaging.stripColor(s).trim());
+                        if (value == null || !Double.isFinite(value) || value < 0)
+                            return false;
+                        shop.setMultiplier(value);
+                        return true;
+                    }));
+        }
+
+        @MenuSlot(slot = { 1, 7 }, compatMaterial = { "COMPARATOR", "REDSTONE_COMPARATOR" }, amount = 1)
+        public void onSetMultiplierExpression(InventoryMenuSlot slot, CitizensInventoryClickEvent event) {
+            if (!event.getWhoClicked().hasPermission("citizens.admin")
+                    && !event.getWhoClicked().hasPermission("citizens.npc.shop.editor.set-multiplier")) {
+                event.setCancelled(true);
+                Messaging.sendTr(event.getWhoClicked(), CommandMessages.NO_PERMISSION);
+                return;
+            }
+            if (event.isRightClick()) {
+                event.setCancelled(true);
+                shop.setMultiplierExpression(null);
+                ctx.getSlot(1 * 9 + 7).setDescription(
+                        "<f>Set multiplier expression<br>Currently: Unset<br>Left click to edit<br>Right click to clear");
+                return;
+            }
+            InputMenus.runChatStringSetter(ctx.getMenu(), event,
+                    "Enter the multiplier expression or placeholder, currently:<br>[["
+                            + (shop.getMultiplierExpression() == null ? "Unset" : shop.getMultiplierExpression()),
+                    s -> {
+                        shop.setMultiplierExpression(s);
+                        ctx.getSlot(1 * 9 + 7).setDescription("<f>Set multiplier expression<br>Currently: "
+                                + (shop.getMultiplierExpression() == null ? "Unset" : shop.getMultiplierExpression())
+                                + "<br>Left click to edit<br>Right click to clear");
+                    });
         }
 
         @MenuSlot(slot = { 0, 4 }, material = Material.NAME_TAG, amount = 1)
@@ -1311,7 +1599,7 @@ public class ShopTrait extends Trait {
                 if (item == null)
                     continue;
 
-                ctx.getSlot(i).setItemStack(item.getDisplayItem(player));
+                ctx.getSlot(i).setItemStack(item.getDisplayItem(shop, player));
                 ctx.getSlot(i).setClickHandler(evt -> {
                     evt.setCancelled(true);
                     item.onClick(shop, storage, (Player) evt.getWhoClicked(),
@@ -1373,19 +1661,23 @@ public class ShopTrait extends Trait {
             List<MerchantRecipe> recipes = new ArrayList<>();
             for (NPCShopPage page : shop.pages) {
                 for (NPCShopItem item : page.items.values()) {
-                    ItemStack result = item.getDisplayItem(player);
+                    ItemStack result = item.getDisplayItem(shop, player);
                     if (result == null)
                         continue;
+                    double effectiveMultiplier = item.getEffectiveMultiplier(shop, player);
                     MerchantRecipe recipe = new MerchantRecipe(result.clone(), 100000000);
                     for (NPCShopAction action : item.cost) {
                         if (!(action instanceof ItemAction))
                             continue;
                         ItemAction ia = (ItemAction) action;
                         for (ItemStack stack : ia.items) {
+                            if (recipe.getIngredients().size() >= 2)
+                                break;
+                            int remaining = ItemAction.scaleAmount(stack.getAmount(), effectiveMultiplier);
+                            if (remaining <= 0)
+                                continue;
                             stack = stack.clone();
                             if (ia.metaFilter.size() > 0) {
-                                // Minecraft implements its own trade selection logic on the client
-                                // Clear the custom component part of the itemstack since we will check it later anyway
                                 ItemMeta im = stack.getItemMeta();
                                 for (NamespacedKey nk : Lists.newArrayList(im.getPersistentDataContainer().getKeys())) {
                                     im.getPersistentDataContainer().remove(nk);
@@ -1393,10 +1685,17 @@ public class ShopTrait extends Trait {
                                 NMS.clearCustomNBT(im);
                                 stack.setItemMeta(im);
                             }
-                            recipe.addIngredient(stack);
-                            if (recipe.getIngredients().size() == 2)
-                                break;
+                            int maxStack = Math.max(1, stack.getMaxStackSize());
+                            while (remaining > 0 && recipe.getIngredients().size() < 2) {
+                                int chunk = Math.min(remaining, maxStack);
+                                ItemStack ingredient = stack.clone();
+                                ingredient.setAmount(chunk);
+                                recipe.addIngredient(ingredient);
+                                remaining -= chunk;
+                            }
                         }
+                        if (recipe.getIngredients().size() >= 2)
+                            break;
                     }
                     if (recipe.getIngredients().size() == 0)
                         continue;
@@ -1412,8 +1711,8 @@ public class ShopTrait extends Trait {
         private int detectSelectedTrade(ItemStack item) {
             List<Integer> dupes = new ArrayList<>();
             for (Map.Entry<Integer, NPCShopItem> entry : trades.entrySet()) {
-                ItemStack result = entry.getValue().getDisplayItem(player).clone();
-                if (!item.isSimilar(result))
+                ItemStack result = entry.getValue().getDisplayItem(shop, player);
+                if (result == null || !item.isSimilar(result))
                     continue;
                 dupes.add(entry.getKey());
             }
@@ -1506,6 +1805,50 @@ public class ShopTrait extends Trait {
             this.editSlotIndex = editSlotIndex;
             this.nextSlotIndex = nextSlotIndex;
         }
+    }
+
+    private static double evaluateMultiplierExpression(String expression, Player player) {
+        if (expression == null || expression.trim().isEmpty())
+            return 1.0;
+        ExpressionRegistry registry = CitizensAPI.getExpressionRegistry();
+        if (registry != null && registry.isPossiblyExpression(expression)) {
+            try {
+                CompiledExpression compiled = registry.compile(expression);
+                return sanitizeMultiplier(compiled.evaluateAsNumber(ExpressionScope.create(player)));
+            } catch (ExpressionCompileException | RuntimeException e) {
+                Messaging.debug("Failed to evaluate shop multiplier expression", expression, e.getMessage());
+                return 1.0;
+            }
+        }
+        String resolved = player != null ? Placeholders.replace(expression, player) : expression;
+        Double parsed = Doubles.tryParse(resolved.trim());
+        if (parsed != null)
+            return sanitizeMultiplier(parsed);
+        if (registry != null) {
+            try {
+                CompiledExpression compiled = registry.compile(registry.applyDefaultExpressionMarkup(resolved));
+                return sanitizeMultiplier(compiled.evaluateAsNumber(ExpressionScope.create(player)));
+            } catch (ExpressionCompileException | RuntimeException e) {
+                Messaging.debug("Failed to evaluate shop multiplier expression", expression, e.getMessage());
+            }
+        }
+        return 1.0;
+    }
+
+    /**
+     * Formats a shop trade multiplier using US decimal formatting (e.g. {@code 1.0}, {@code 1.5}, {@code 0.75}).
+     *
+     * @param multiplier
+     *            the multiplier value to format
+     * @return the formatted multiplier string
+     */
+    public static String formatMultiplier(double multiplier) {
+        return new DecimalFormat("0.0###", DecimalFormatSymbols.getInstance(Locale.US))
+                .format(sanitizeMultiplier(multiplier));
+    }
+
+    private static double sanitizeMultiplier(double value) {
+        return !Double.isFinite(value) || value < 0 ? 1.0 : value;
     }
 
     static {
