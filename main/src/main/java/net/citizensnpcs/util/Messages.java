@@ -408,7 +408,17 @@ public class Messages {
     public static final String SHEARED_STOPPED = "citizens.editors.equipment.sheared-stopped";
     public static final String SHEEP_COLOR_SET = "citizens.commands.npc.sheep.color-set";
     public static final String SHOP_DELETED = "citizens.commands.npc.shop.deleted";
+    public static final String SHOP_INVALID_MULTIPLIER = "citizens.commands.npc.shop.invalid-multiplier";
+    public static final String SHOP_ITEM_MULTIPLIER_EXPRESSION_SET = "citizens.commands.npc.shopitem.multiplier-expression-set";
+    public static final String SHOP_ITEM_MULTIPLIER_RESET = "citizens.commands.npc.shopitem.multiplier-reset";
+    public static final String SHOP_ITEM_MULTIPLIER_SET = "citizens.commands.npc.shopitem.multiplier-set";
     public static final String SHOP_ITEM_NOT_FOUND = "citizens.commands.npc.shopitem.item-not-found";
+    public static final String SHOP_MULTIPLIER_DESCRIBE = "citizens.commands.npc.shop.multiplier-describe";
+    public static final String SHOP_MULTIPLIER_DESCRIBE_WITH_EXPR = "citizens.commands.npc.shop.multiplier-describe-with-expression";
+    public static final String SHOP_MULTIPLIER_EXPRESSION_CLEARED = "citizens.commands.npc.shop.multiplier-expression-cleared";
+    public static final String SHOP_MULTIPLIER_EXPRESSION_SET = "citizens.commands.npc.shop.multiplier-expression-set";
+    public static final String SHOP_MULTIPLIER_RESET = "citizens.commands.npc.shop.multiplier-reset";
+    public static final String SHOP_MULTIPLIER_SET = "citizens.commands.npc.shop.multiplier-set";
     public static final String SHOP_NOT_FOUND = "citizens.commands.npc.shop.shop-not-found";
     public static final String SHOP_PAGE_NOT_FOUND = "citizens.commands.npc.shopitem.page-not-found";
     public static final String SHOP_PLAYER_NOT_FOUND = "citizens.commands.npc.shop.show-player-not-found";
