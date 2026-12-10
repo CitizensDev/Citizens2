@@ -5,8 +5,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -65,14 +63,52 @@ public class ItemAction extends NPCShopAction {
         return free >= items.size() * repeats;
     }
 
+    private int countScaledStacks(double multiplier) {
+        int totalStacks = 0;
+        for (ItemStack item : items) {
+            int scaled = scaleAmount(item.getAmount(), multiplier);
+            if (scaled <= 0)
+                continue;
+            int maxStack = Math.max(1, item.getMaxStackSize());
+            int stacks = (scaled + maxStack - 1) / maxStack;
+            if (totalStacks > Integer.MAX_VALUE - stacks)
+                return Integer.MAX_VALUE;
+            totalStacks += stacks;
+        }
+        return totalStacks;
+    }
+
+    private List<ItemStack> createScaledStacks(double multiplier) {
+        List<ItemStack> stacks = new ArrayList<>();
+        for (ItemStack item : items) {
+            int remaining = scaleAmount(item.getAmount(), multiplier);
+            if (remaining <= 0)
+                continue;
+            int maxStack = Math.max(1, item.getMaxStackSize());
+            while (remaining > 0) {
+                int chunk = Math.min(remaining, maxStack);
+                ItemStack copy = item.clone();
+                copy.setAmount(chunk);
+                stacks.add(copy);
+                remaining -= chunk;
+            }
+        }
+        return stacks;
+    }
+
     @Override
     public String describe() {
+        return describe(1.0);
+    }
+
+    @Override
+    public String describe(double multiplier) {
         if (items.size() == 1)
-            return stringify(items.get(0));
+            return stringify(items.get(0), scaleAmount(items.get(0).getAmount(), multiplier));
         String description = items.size() + " items";
         for (int i = 0; i < items.size(); i++) {
             ItemStack item = items.get(i);
-            description += "\n" + stringify(item);
+            description += "\n" + stringify(item, scaleAmount(item.getAmount(), multiplier));
             if (i == 3) {
                 description += "...";
                 break;
@@ -83,28 +119,52 @@ public class ItemAction extends NPCShopAction {
 
     @Override
     public int getMaxRepeats(Entity entity, InventoryMultiplexer im) {
+        return getMaxRepeats(entity, im, 1.0);
+    }
+
+    @Override
+    public int getMaxRepeats(Entity entity, InventoryMultiplexer im, double multiplier) {
         ItemStack[] inventory = im.getInventory();
-        List<Integer> req = items.stream().map(ItemStack::getAmount).collect(Collectors.toList());
-        List<Integer> has = items.stream().map(i -> 0).collect(Collectors.toList());
+        int[] req = new int[items.size()];
+        boolean hasPositiveCost = false;
+        for (int j = 0; j < items.size(); j++) {
+            req[j] = scaleAmount(items.get(j).getAmount(), multiplier);
+            if (req[j] > 0) {
+                hasPositiveCost = true;
+            }
+        }
+        if (!hasPositiveCost)
+            return -1;
+
+        int[] has = new int[items.size()];
         for (int i = 0; i < inventory.length; i++) {
             ItemStack toMatch = inventory[i];
             if (toMatch == null || toMatch.getType() == Material.AIR || tooDamaged(toMatch))
                 continue;
 
             for (int j = 0; j < items.size(); j++) {
-                if (!matches(items.get(j), toMatch))
+                if (req[j] <= 0 || !matches(items.get(j), toMatch))
                     continue;
-                has.set(j, has.get(j) + toMatch.getAmount());
+                has[j] += toMatch.getAmount();
                 break;
             }
         }
-        return IntStream.range(0, req.size()).map(i -> req.get(i) == 0 ? 0 : has.get(i) / req.get(i)).reduce(Math::min)
-                .orElse(0);
+        int minRepeats = Integer.MAX_VALUE;
+        for (int j = 0; j < req.length; j++) {
+            if (req[j] <= 0)
+                continue;
+            minRepeats = Math.min(minRepeats, has[j] / req[j]);
+        }
+        return minRepeats == Integer.MAX_VALUE ? 0 : minRepeats;
     }
 
     private void giveItems(ItemStack[] inventory, int repeats) {
+        giveItems(inventory, repeats, 1.0);
+    }
+
+    private void giveItems(ItemStack[] inventory, int repeats, double multiplier) {
         for (int i = 0; i < repeats; i++) {
-            List<ItemStack> toAdd = items.stream().map(ItemStack::clone).collect(Collectors.toList());
+            List<ItemStack> toAdd = createScaledStacks(multiplier);
             for (int j = 0; j < inventory.length; j++) {
                 if (toAdd.isEmpty())
                     return;
@@ -220,32 +280,55 @@ public class ItemAction extends NPCShopAction {
         }
     }
 
-    private String stringify(ItemStack item) {
+    private String stringify(ItemStack item, int amount) {
         if (SUPPORT_TRANSLATABLE) {
             try {
-                return BukkitComponentSerializer.legacy().serialize(Component.text(item.getAmount() + " ")
+                return BukkitComponentSerializer.legacy().serialize(Component.text(amount + " ")
                         .append(Component.translatable().key(item.getTranslationKey())));
             } catch (NullPointerException ex) {
-                // a null itemstack craftDelegate can cause an exception when getting the translation key
             }
         }
-        return item.getAmount() + " " + Util.prettyEnum(item.getType());
+        return amount + " " + Util.prettyEnum(item.getType());
     }
 
     @Override
     public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer im, int repeats) {
-        return Transaction.create(() -> (storage.isUnlimited() || storage.canAdd(items.size() * repeats))
-                && takeItems(im.getInventory(), repeats, false), () -> {
-                    storage.transact(inventory -> giveItems(inventory, repeats), items.size() * repeats);
-                    im.transact(inventory -> takeItems(inventory, repeats, true));
+        return take(storage, entity, im, repeats, 1.0);
+    }
+
+    @Override
+    public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer im, int repeats,
+            double multiplier) {
+        int scaledStacks = countScaledStacks(multiplier);
+        if (scaledStacks == 0)
+            return Transaction.success();
+        long totalStacks = (long) scaledStacks * repeats;
+        if (totalStacks > Integer.MAX_VALUE)
+            return Transaction.fail();
+        int stacksNeeded = (int) totalStacks;
+        return Transaction.create(() -> (storage.isUnlimited() || storage.canAdd(stacksNeeded))
+                && takeItems(im.getInventory(), repeats, false, multiplier), () -> {
+                    storage.transact(inventory -> giveItems(inventory, repeats, multiplier), stacksNeeded);
+                    im.transact(inventory -> takeItems(inventory, repeats, true, multiplier));
                 }, () -> {
-                    storage.transact(inventory -> takeItems(inventory, repeats, true));
-                    im.transact(inventory -> giveItems(inventory, repeats));
+                    storage.transact(inventory -> takeItems(inventory, repeats, true, multiplier));
+                    im.transact(inventory -> giveItems(inventory, repeats, multiplier));
                 });
     }
 
     private boolean takeItems(ItemStack[] contents, int repeats, boolean modify) {
-        List<Integer> req = items.stream().map(i -> i.getAmount() * repeats).collect(Collectors.toList());
+        return takeItems(contents, repeats, modify, 1.0);
+    }
+
+    private boolean takeItems(ItemStack[] contents, int repeats, boolean modify, double multiplier) {
+        int[] req = new int[items.size()];
+        for (int j = 0; j < items.size(); j++) {
+            int unit = scaleAmount(items.get(j).getAmount(), multiplier);
+            long total = (long) unit * repeats;
+            if (total > Integer.MAX_VALUE)
+                return false;
+            req[j] = (int) total;
+        }
         for (int i = 0; i < contents.length; i++) {
             ItemStack toMatch = contents[i];
             if (toMatch == null || toMatch.getType() == Material.AIR || tooDamaged(toMatch))
@@ -257,10 +340,10 @@ public class ItemAction extends NPCShopAction {
                     break;
 
                 ItemStack item = items.get(j);
-                if (req.get(j) <= 0 || !matches(item, toMatch))
+                if (req[j] <= 0 || !matches(item, toMatch))
                     continue;
 
-                int remaining = req.get(j);
+                int remaining = req[j];
                 int taken = toMatch.getAmount() > remaining ? remaining : toMatch.getAmount();
 
                 if (toMatch.getAmount() == taken) {
@@ -275,10 +358,37 @@ public class ItemAction extends NPCShopAction {
                         contents[i] = toMatch.clone();
                     }
                 }
-                req.set(j, remaining - taken);
+                req[j] = remaining - taken;
             }
         }
-        return req.stream().collect(Collectors.summingInt(n -> n)) <= 0;
+        for (int remaining : req) {
+            if (remaining > 0)
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * Scales an item stack cost amount by the given multiplier, preserving a minimum of {@code 1} for positive base
+     * amounts and positive multipliers.
+     *
+     * @param baseAmount
+     *            the base item amount
+     * @param multiplier
+     *            the trade cost multiplier
+     * @return the scaled item count, clamped to {@link Integer#MAX_VALUE}
+     */
+    public static int scaleAmount(int baseAmount, double multiplier) {
+        if (baseAmount <= 0 || multiplier == 0)
+            return 0;
+        if (!Double.isFinite(multiplier) || multiplier < 0)
+            return baseAmount;
+        if (multiplier == 1.0)
+            return baseAmount;
+        double scaled = baseAmount * multiplier;
+        if (!Double.isFinite(scaled) || scaled >= Integer.MAX_VALUE)
+            return Integer.MAX_VALUE;
+        return Math.max(1, (int) Math.round(scaled));
     }
 
     private boolean tooDamaged(ItemStack toMatch) {

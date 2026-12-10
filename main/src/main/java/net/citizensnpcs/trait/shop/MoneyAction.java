@@ -33,17 +33,53 @@ public class MoneyAction extends NPCShopAction {
 
     @Override
     public String describe() {
+        return describe(1.0);
+    }
+
+    @Override
+    public String describe(double multiplier) {
+        double scaled = getScaledMoney(multiplier);
+        if (!Double.isFinite(scaled)) {
+            scaled = money;
+        }
         Economy economy = Bukkit.getServicesManager().getRegistration(Economy.class).getProvider();
-        return economy.format(money);
+        return economy.format(scaled);
     }
 
     @Override
     public int getMaxRepeats(Entity entity, InventoryMultiplexer inventory) {
-        if (!(entity instanceof Player) || money <= 0)
+        return getMaxRepeats(entity, inventory, 1.0);
+    }
+
+    @Override
+    public int getMaxRepeats(Entity entity, InventoryMultiplexer inventory, double multiplier) {
+        if (!(entity instanceof Player))
+            return -1;
+
+        double unitCost = getScaledMoney(multiplier);
+        if (!Double.isFinite(unitCost))
+            return 0;
+        if (unitCost <= 0)
             return -1;
 
         Economy economy = Bukkit.getServicesManager().getRegistration(Economy.class).getProvider();
-        return (int) Math.floor(economy.getBalance((Player) entity) / money);
+        double possible = Math.floor(economy.getBalance((Player) entity) / unitCost);
+        return possible >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(0, possible);
+    }
+
+    /**
+     * Computes the scaled money cost for a single trade under the given multiplier.
+     *
+     * @param multiplier
+     *            the trade cost multiplier
+     * @return the scaled cost, {@code 0} if free, or {@link Double#NaN} if the multiplier is invalid
+     */
+    public double getScaledMoney(double multiplier) {
+        if (!Double.isFinite(multiplier) || multiplier < 0)
+            return Double.NaN;
+        if (money <= 0 || multiplier == 0)
+            return 0;
+        return money * multiplier;
     }
 
     @Override
@@ -78,14 +114,25 @@ public class MoneyAction extends NPCShopAction {
 
     @Override
     public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory, int repeats) {
-        if (money <= 0)
+        return take(storage, entity, inventory, repeats, 1.0);
+    }
+
+    @Override
+    public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory, int repeats,
+            double multiplier) {
+        double unitCost = getScaledMoney(multiplier);
+        if (!Double.isFinite(unitCost))
+            return Transaction.fail();
+        if (unitCost <= 0)
             return Transaction.success();
         if (!(entity instanceof Player))
             return Transaction.fail();
 
         Economy economy = Bukkit.getServicesManager().getRegistration(Economy.class).getProvider();
         Player player = (Player) entity;
-        double amount = money * repeats;
+        double amount = unitCost * repeats;
+        if (!Double.isFinite(amount))
+            return Transaction.fail();
 
         return Transaction.create(() -> economy.has(player, amount), () -> {
             EconomyResponse response = economy.withdrawPlayer(player, amount);
