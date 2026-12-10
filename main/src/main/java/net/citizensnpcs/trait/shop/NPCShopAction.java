@@ -30,7 +30,34 @@ public abstract class NPCShopAction implements Cloneable {
 
     public abstract String describe();
 
+    /**
+     * Describes this action with the given cost multiplier applied.
+     *
+     * @param multiplier
+     *            the trade cost multiplier (non-negative)
+     * @return a human-readable description of the scaled action
+     */
+    public String describe(double multiplier) {
+        return describe();
+    }
+
     public abstract int getMaxRepeats(Entity entity, InventoryMultiplexer inventory);
+
+    /**
+     * Returns the maximum number of times this action can be repeated with the given cost multiplier, or {@code -1} if
+     * unconstrained.
+     *
+     * @param entity
+     *            the entity performing the trade
+     * @param inventory
+     *            the inventory multiplexer to inspect
+     * @param multiplier
+     *            the trade cost multiplier (non-negative)
+     * @return the maximum repeat count, or {@code -1} if unlimited
+     */
+    public int getMaxRepeats(Entity entity, InventoryMultiplexer inventory, double multiplier) {
+        return getMaxRepeats(entity, inventory);
+    }
 
     public abstract Transaction grant(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory,
             int repeats);
@@ -41,6 +68,26 @@ public abstract class NPCShopAction implements Cloneable {
 
     public abstract Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory,
             int repeats);
+
+    /**
+     * Creates a transaction that takes this action's cost with the given multiplier applied.
+     *
+     * @param storage
+     *            the backing shop storage
+     * @param entity
+     *            the entity paying the cost
+     * @param inventory
+     *            the inventory multiplexer to take from
+     * @param repeats
+     *            number of times to repeat the trade
+     * @param multiplier
+     *            the trade cost multiplier (non-negative)
+     * @return the resulting transaction
+     */
+    public Transaction take(NPCShopStorage storage, Entity entity, InventoryMultiplexer inventory, int repeats,
+            double multiplier) {
+        return take(storage, entity, inventory, repeats);
+    }
 
     public Transaction take(Player player, int repeats) {
         return take(new NPCShopStorage(), player, new InventoryMultiplexer(player.getInventory()), repeats);
