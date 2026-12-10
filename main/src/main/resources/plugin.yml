@@ -618,6 +618,7 @@ permissions:
   citizens.npc.command.ignoreerrors.globalcooldown: {default:false}
   citizens.npc.follow.others: {default:op}
   citizens.npc.bossbar.range: {default:op}
+  citizens.npc.shop.editor.set-multiplier: {default:op}
   citizens.npc.shop.editor.set-shop-type: {default:op}
   citizens.npc.shop.editor.show-on-right-click: {default:op}
   citizens.npc.shop.editor.actions.edit-item: {default:op}
@@ -1211,6 +1212,7 @@ permissions:
       citizens.npc.shop.editor.actions.edit-item: true
       citizens.npc.shop.editor.actions.edit-money: true
       citizens.npc.shop.editor.actions.edit-open-shop: true
+      citizens.npc.shop.editor.set-multiplier: true
       citizens.npc.shop.editor.set-shop-type: true
       citizens.npc.shop.editor.show-on-right-click: true
       citizens.npc.showshop: true
@@ -1800,6 +1802,7 @@ permissions:
       citizens.npc.shop.editor.actions.edit-item: true
       citizens.npc.shop.editor.actions.edit-money: true
       citizens.npc.shop.editor.actions.edit-open-shop: true
+      citizens.npc.shop.editor.set-multiplier: true
       citizens.npc.shop.editor.set-shop-type: true
       citizens.npc.shop.editor.show-on-right-click: true
       citizens.npc.showshop: true
@@ -2166,6 +2169,7 @@ permissions:
       citizens.npc.shop.editor.actions.edit-item: true
       citizens.npc.shop.editor.actions.edit-money: true
       citizens.npc.shop.editor.actions.edit-open-shop: true
+      citizens.npc.shop.editor.set-multiplier: true
       citizens.npc.shop.editor.set-shop-type: true
       citizens.npc.shop.editor.show-on-right-click: true
   citizens.npc.controllable.*:
@@ -2337,5 +2341,6 @@ permissions:
       citizens.npc.shop.editor.actions.edit-item: true
       citizens.npc.shop.editor.actions.edit-money: true
       citizens.npc.shop.editor.actions.edit-open-shop: true
+      citizens.npc.shop.editor.set-multiplier: true
       citizens.npc.shop.editor.set-shop-type: true
       citizens.npc.shop.editor.show-on-right-click: true
