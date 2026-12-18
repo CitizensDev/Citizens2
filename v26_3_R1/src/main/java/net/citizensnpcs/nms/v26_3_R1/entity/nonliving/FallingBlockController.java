@@ -40,6 +40,9 @@ public class FallingBlockController extends AbstractEntityController {
         handle.setPos(at.getX(), at.getY(), at.getZ());
         handle.setDeltaMovement(Vec3.ZERO);
         NMSImpl.setFallingBlockState(handle, id.defaultBlockState());
+        if (npc != null) {
+            NMSImpl.setBukkitEntity(handle, new FallingBlockNPC(handle));
+        }
         return handle.getBukkitEntity();
     }
 

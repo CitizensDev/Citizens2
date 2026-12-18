@@ -42,6 +42,9 @@ public class RaftController extends AbstractEntityController {
     protected org.bukkit.entity.Entity createEntity(Location at, NPC npc) {
         final EntityRaftNPC handle = new EntityRaftNPC(EntityTypes.BAMBOO_RAFT,
                 ((CraftWorld) at.getWorld()).getHandle(), () -> Items.BAMBOO_RAFT, npc);
+        if (npc != null) {
+            NMSImpl.setBukkitEntity(handle, new RaftNPC(handle));
+        }
         return handle.getBukkitEntity();
     }
 

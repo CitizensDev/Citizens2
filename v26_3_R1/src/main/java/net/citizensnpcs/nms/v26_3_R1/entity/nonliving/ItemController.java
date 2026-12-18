@@ -33,6 +33,9 @@ public class ItemController extends AbstractEntityController {
     protected org.bukkit.entity.Entity createEntity(Location at, NPC npc) {
         final EntityItemNPC handle = new EntityItemNPC(((CraftWorld) at.getWorld()).getHandle(), npc, at.getX(),
                 at.getY(), at.getZ(), CraftItemStack.asNMSCopy(npc.getItemProvider().get()));
+        if (npc != null) {
+            NMSImpl.setBukkitEntity(handle, new ItemNPC(handle));
+        }
         return handle.getBukkitEntity();
     }
 

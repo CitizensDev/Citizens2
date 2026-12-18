@@ -79,6 +79,9 @@ public class ChestBoatController extends AbstractEntityController {
         final Item fitem = item;
         final EntityChestBoatNPC handle = new EntityChestBoatNPC(type, ((CraftWorld) at.getWorld()).getHandle(),
                 () -> fitem, npc);
+        if (npc != null) {
+            NMSImpl.setBukkitEntity(handle, new ChestBoatNPC(handle));
+        }
         return handle.getBukkitEntity();
     }
 

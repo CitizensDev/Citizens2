@@ -35,6 +35,9 @@ public class LlamaSpitController extends AbstractEntityController {
         ServerLevel ws = ((CraftWorld) at.getWorld()).getHandle();
         final EntityLlamaSpitNPC handle = new EntityLlamaSpitNPC(EntityTypes.LLAMA_SPIT, ws, npc);
         handle.absSnapTo(at.getX(), at.getY(), at.getZ(), at.getPitch(), at.getYaw());
+        if (npc != null) {
+            NMSImpl.setBukkitEntity(handle, new LlamaSpitNPC(handle));
+        }
         return handle.getBukkitEntity();
     }
 
