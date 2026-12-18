@@ -1,6 +1,7 @@
 package net.citizensnpcs.nms.v26_2_R1.entity;
 
 import java.lang.reflect.Constructor;
+import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -80,5 +81,6 @@ public abstract class MobEntityController extends AbstractEntityController {
         }
     }
 
-    private static final Map<Class<?>, Constructor<?>> CONSTRUCTOR_CACHE = new WeakHashMap<>();
+    private static final Map<Class<?>, Constructor<?>> CONSTRUCTOR_CACHE = Collections
+            .synchronizedMap(new WeakHashMap<>());
 }
