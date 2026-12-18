@@ -120,6 +120,9 @@ public class EntityHumanNPC extends ServerPlayer implements NPCHolder, Skinnable
         super.die(damagesource);
         CitizensAPI.getScheduler().runEntityTaskLater(EntityHumanNPC.this.getBukkitEntity(), () -> {
             level().removePlayerImmediately(EntityHumanNPC.this, RemovalReason.KILLED);
+            if (!SpigotUtil.isFoliaServer()) {
+                level().getChunkSource().removeEntity(EntityHumanNPC.this);
+            }
         }, 15); // give enough time for death and smoke animation
     }
 

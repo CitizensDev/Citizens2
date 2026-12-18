@@ -35,6 +35,7 @@ public class EggController extends AbstractEntityController {
         ServerLevel ws = ((CraftWorld) at.getWorld()).getHandle();
         final EntityEggNPC handle = new EntityEggNPC(ws, npc, at.getX(), at.getY(), at.getZ(),
                 new ItemStack(Items.EGG));
+        NMSImpl.setBukkitEntity(handle, new EggNPC(handle));
         return handle.getBukkitEntity();
     }
 

@@ -42,6 +42,7 @@ public class ChestRaftController extends AbstractEntityController {
     protected org.bukkit.entity.Entity createEntity(Location at, NPC npc) {
         final EntityChestRaftNPC handle = new EntityChestRaftNPC(EntityTypes.BAMBOO_CHEST_RAFT,
                 ((CraftWorld) at.getWorld()).getHandle(), () -> Items.BAMBOO_CHEST_RAFT, npc);
+        NMSImpl.setBukkitEntity(handle, new ChestRaftNPC(handle));
         return handle.getBukkitEntity();
     }
 

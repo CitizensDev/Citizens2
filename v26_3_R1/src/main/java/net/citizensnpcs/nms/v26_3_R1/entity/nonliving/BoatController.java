@@ -83,6 +83,7 @@ public class BoatController extends AbstractEntityController {
         final Item fitem = item;
         final EntityBoatNPC handle = new EntityBoatNPC(type, ((CraftWorld) at.getWorld()).getHandle(), () -> fitem,
                 npc);
+        NMSImpl.setBukkitEntity(handle, new BoatNPC(handle));
         return handle.getBukkitEntity();
     }
 
