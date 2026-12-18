@@ -11,8 +11,8 @@
     <artifactId>citizens-main</artifactId>
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <craftbukkit.version>26.4-R0.1-SNAPSHOT</craftbukkit.version>
-        <paper.version>[26.4.build,)</paper.version>
+        <craftbukkit.version>26.4.1-R0.1-SNAPSHOT</craftbukkit.version>
+        <paper.version>[26.4.1.build,)</paper.version>
         <placeholderapi.version>2.11.5</placeholderapi.version>
         <worldguard.version>7.0.16</worldguard.version>
     </properties>

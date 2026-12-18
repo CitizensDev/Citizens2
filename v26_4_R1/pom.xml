@@ -9,7 +9,7 @@
     <artifactId>citizens-v26_4_R1</artifactId>
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <craftbukkit.version>26.4-R0.1-SNAPSHOT</craftbukkit.version>
+        <craftbukkit.version>26.4.1-R0.1-SNAPSHOT</craftbukkit.version>
     </properties>
 
     <dependencies>
