@@ -68,6 +68,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.common.io.BaseEncoding;
+import com.google.common.primitives.Doubles;
 import com.google.common.primitives.Ints;
 
 import net.citizensnpcs.Citizens;
@@ -3286,7 +3287,7 @@ public class NPCCommands {
 
     @Command(
             aliases = { "npc" },
-            usage = "shop (edit|show|delete|copyfrom) (name) (new_name)",
+            usage = "shop (edit|show|delete|copyfrom|multiplier) (name) (new_name|value) (--expr [expression])",
             desc = "",
             modifiers = { "shop" },
             min = 1,
@@ -3294,7 +3295,8 @@ public class NPCCommands {
             permission = "citizens.npc.shop")
     @Requirements(selected = false, ownership = true)
     public void shop(CommandContext args, CommandSender sender, NPC npc,
-            @Arg(value = 1, completions = { "edit", "show", "delete", "copyfrom" }) String action)
+            @Arg(value = 1, completions = { "edit", "show", "delete", "copyfrom", "multiplier" }) String action,
+            @Flag("expr") String multiplierExpr)
             throws CommandException {
         Player player = sender instanceof Player ? (Player) sender : null;
         if (args.argsLength() == 1) {
@@ -3303,6 +3305,10 @@ public class NPCCommands {
             if (npc != null) {
                 npc.getOrAddTrait(ShopTrait.class).getDefaultShop().display(player);
             }
+            return;
+        }
+        if (action.equalsIgnoreCase("multiplier")) {
+            handleShopMultiplier(args, sender, npc, multiplierExpr);
             return;
         }
         NPCShop shop = npc != null ? npc.getOrAddTrait(ShopTrait.class).getDefaultShop() : null;
@@ -3353,9 +3359,71 @@ public class NPCCommands {
             throw new CommandUsageException();
     }
 
+    private void handleShopMultiplier(CommandContext args, CommandSender sender, NPC npc, String multiplierExpr)
+            throws CommandException {
+        NPCShop shop = npc != null ? npc.getOrAddTrait(ShopTrait.class).getDefaultShop() : null;
+        String valueArg = null;
+        String shopLookupName = "";
+        if (args.argsLength() == 3) {
+            String second = args.getString(2);
+            if (shop != null && multiplierExpr == null
+                    && ("reset".equalsIgnoreCase(second) || Doubles.tryParse(second) != null)) {
+                valueArg = second;
+            } else {
+                shopLookupName = second;
+                shop = shops.getShop(second);
+            }
+        } else if (args.argsLength() == 4) {
+            shopLookupName = args.getString(2);
+            shop = shops.getShop(shopLookupName);
+            valueArg = args.getString(3);
+        }
+        if (shop == null)
+            throw new CommandException(Messages.SHOP_NOT_FOUND, shopLookupName);
+
+        if (valueArg == null && multiplierExpr == null) {
+            String formatted = ShopTrait.formatMultiplier(shop.getMultiplier());
+            if (shop.getMultiplierExpression() != null) {
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_DESCRIBE_WITH_EXPR, shop.getName(), formatted,
+                        shop.getMultiplierExpression());
+            } else {
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_DESCRIBE, shop.getName(), formatted);
+            }
+            return;
+        }
+        if (!shop.canEdit(npc, sender))
+            throw new NoPermissionsException();
+
+        if (valueArg != null) {
+            if ("reset".equalsIgnoreCase(valueArg)) {
+                shop.setMultiplier(1.0);
+                shop.setMultiplierExpression(null);
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_RESET, shop.getName());
+            } else {
+                Double parsed = Doubles.tryParse(valueArg);
+                if (parsed == null || !Double.isFinite(parsed) || parsed < 0)
+                    throw new CommandException(Messages.SHOP_INVALID_MULTIPLIER, valueArg);
+                shop.setMultiplier(parsed);
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_SET, shop.getName(),
+                        ShopTrait.formatMultiplier(parsed));
+            }
+        }
+        if (multiplierExpr != null) {
+            if ("reset".equalsIgnoreCase(multiplierExpr) || "clear".equalsIgnoreCase(multiplierExpr)
+                    || multiplierExpr.trim().isEmpty()) {
+                shop.setMultiplierExpression(null);
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_EXPRESSION_CLEARED, shop.getName());
+            } else {
+                shop.setMultiplierExpression(multiplierExpr);
+                Messaging.sendTr(sender, Messages.SHOP_MULTIPLIER_EXPRESSION_SET, shop.getName(),
+                        shop.getMultiplierExpression());
+            }
+        }
+    }
+
     @Command(
             aliases = { "npc" },
-            usage = "shopitem [shop name/id|all] [reset_purchases] [item index|all] (--page [page])",
+            usage = "shopitem [shop name/id|all] [reset_purchases|multiplier] [item index|all] (value|reset) (--page [page]) (--expr [expression])",
             desc = "",
             modifiers = { "shopitem" },
             min = 4,
@@ -3363,14 +3431,15 @@ public class NPCCommands {
             permission = "citizens.npc.shopitem")
     @Requirements(selected = false, ownership = true)
     public void shopitem(CommandContext args, CommandSender sender, NPC npc, @Arg(1) String shopName,
-            @Arg(value = 2, completions = { "reset_purchases" }) String operation, @Arg(3) String index,
-            @Flag("page") Integer page, @Flag("player") UUID playerUUID) throws CommandException {
+            @Arg(value = 2, completions = { "reset_purchases", "reset_player_purchases", "multiplier" }) String operation,
+            @Arg(3) String index, @Flag("page") Integer page, @Flag("player") UUID playerUUID,
+            @Flag("expr") String multiplierExpr) throws CommandException {
         if (!"all".equals(shopName) && shops.getShop(shopName) == null)
             throw new CommandException(Messages.SHOP_NOT_FOUND, shopName);
         if (page == null || page < 1) {
             page = 1;
         }
-        page -= 1; // 1-index
+        page -= 1;
 
         for (NPCShop shop : shopName.equals("all")
                 ? Iterables.concat(shops.globalShops.values(), shops.npcShops.values())
@@ -3378,22 +3447,56 @@ public class NPCCommands {
             if (!shop.canEdit(npc, sender))
                 throw new NoPermissionsException();
 
-            Stream<NPCShopItem> stream = null;
+            List<NPCShopItem> targets;
             if (index.equals("all")) {
-                stream = shop.getPages().stream().flatMap(p -> p.getItems().stream());
+                targets = shop.getPages().stream().flatMap(p -> p.getItems().stream()).collect(Collectors.toList());
             } else {
-                NPCShopPage shopPage = shop.getPages().get(page);
-                if (page < shop.getPages().size())
+                if (page >= shop.getPages().size())
                     throw new CommandException(Messages.SHOP_PAGE_NOT_FOUND, page + 1, shop.getPages().size());
-                NPCShopItem item = shopPage.getItem(Integer.parseInt(index) + 1);
+                NPCShopPage shopPage = shop.getPages().get(page);
+                Integer itemIdx = Ints.tryParse(index);
+                if (itemIdx == null)
+                    throw new CommandException(Messages.SHOP_ITEM_NOT_FOUND, index);
+                NPCShopItem item = shopPage.getItem(itemIdx);
                 if (item == null)
                     throw new CommandException(Messages.SHOP_ITEM_NOT_FOUND, index);
-                stream = Stream.of(item);
+                targets = ImmutableList.of(item);
             }
             if ("reset_purchases".equals(operation)) {
-                stream.forEach(i -> i.resetPurchaseHistory());
+                targets.forEach(NPCShopItem::resetPurchaseHistory);
             } else if ("reset_player_purchases".equals(operation)) {
-                stream.forEach(i -> i.resetPurchaseHistory(playerUUID));
+                targets.forEach(i -> i.resetPurchaseHistory(playerUUID));
+            } else if ("multiplier".equalsIgnoreCase(operation)) {
+                if (args.argsLength() < 5 && multiplierExpr == null)
+                    throw new CommandUsageException();
+                if (args.argsLength() >= 5) {
+                    String rawValue = args.getString(4);
+                    if ("reset".equalsIgnoreCase(rawValue) || "inherit".equalsIgnoreCase(rawValue)) {
+                        targets.forEach(i -> {
+                            i.setMultiplier(null);
+                            i.setMultiplierExpression(null);
+                        });
+                        Messaging.sendTr(sender, Messages.SHOP_ITEM_MULTIPLIER_RESET, shop.getName());
+                    } else {
+                        Double parsed = Doubles.tryParse(rawValue);
+                        if (parsed == null || !Double.isFinite(parsed) || parsed < 0)
+                            throw new CommandException(Messages.SHOP_INVALID_MULTIPLIER, rawValue);
+                        targets.forEach(i -> i.setMultiplier(parsed));
+                        Messaging.sendTr(sender, Messages.SHOP_ITEM_MULTIPLIER_SET, shop.getName(),
+                                ShopTrait.formatMultiplier(parsed));
+                    }
+                }
+                if (multiplierExpr != null) {
+                    if ("reset".equalsIgnoreCase(multiplierExpr) || "clear".equalsIgnoreCase(multiplierExpr)
+                            || multiplierExpr.trim().isEmpty()) {
+                        targets.forEach(i -> i.setMultiplierExpression(null));
+                        Messaging.sendTr(sender, Messages.SHOP_ITEM_MULTIPLIER_RESET, shop.getName());
+                    } else {
+                        targets.forEach(i -> i.setMultiplierExpression(multiplierExpr));
+                        Messaging.sendTr(sender, Messages.SHOP_ITEM_MULTIPLIER_EXPRESSION_SET, shop.getName(),
+                                multiplierExpr.trim());
+                    }
+                }
             } else {
                 throw new CommandUsageException();
             }
